@@ -1,0 +1,41 @@
+# Fortaleza no Docker - sobe com: docker compose up --build -d
+services:
+  demo:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./docs:/usr/share/nginx/html:ro
+    restart: unless-stopped
+
+  teste-python:
+    image: python:3.12-slim
+    volumes:
+      - ./python:/app:ro
+    command: ["python3", "/app/fortaleza.py", "--teste"]
+
+  teste-php:
+    image: php:8.3-cli
+    volumes:
+      - ./php:/app:ro
+    command: ["php", "/app/fortaleza.php", "--teste"]
+
+  teste-javascript:
+    image: node:22-slim
+    volumes:
+      - ./javascript:/app:ro
+    command: ["node", "/app/fortaleza.js", "--teste"]
+
+  teste-java:
+    image: eclipse-temurin:21-jdk
+    volumes:
+      - ./java:/app:ro
+    working_dir: /tmp
+    command: ["sh", "-c", "cp /app/Fortaleza.java . && javac Fortaleza.java && java Fortaleza --teste"]
+
+  teste-cpp:
+    image: gcc:13
+    volumes:
+      - ./cpp:/app:ro
+    working_dir: /tmp
+    command: ["sh", "-c", "apt-get update -qq && apt-get install -y -qq libssl-dev >/dev/null && g++ -std=c++17 -O2 -o fortaleza /app/fortaleza.cpp -lcrypto && ./fortaleza --teste"]
