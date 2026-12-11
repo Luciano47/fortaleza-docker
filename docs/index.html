@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fortaleza — criptografia ponta a ponta</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0d1117;color:#e6edf3}
+  main{max-width:640px;margin:0 auto;padding:20px 16px 40px}
+  h1{font-size:28px;margin:8px 0 4px}
+  .sub{color:#9fb0c1;margin:0 0 18px;line-height:1.45}
+  .card{background:#161b22;border:1px solid #2b3442;border-radius:14px;padding:16px;margin:14px 0}
+  label{display:block;font-weight:600;margin:12px 0 6px}
+  input,textarea{width:100%;background:#0d1117;color:#e6edf3;border:1px solid #2b3442;border-radius:10px;padding:12px;font-size:16px}
+  textarea{min-height:84px;resize:vertical;word-break:break-all}
+  button{border:0;border-radius:10px;padding:12px 16px;font-size:16px;font-weight:700;cursor:pointer;margin:10px 8px 0 0}
+  .primary{background:#238636;color:#fff}
+  .attack{background:#7a1f1f;color:#fff}
+  .ghost{background:#21262d;color:#e6edf3;border:1px solid #2b3442}
+  button:disabled{opacity:.55}
+  #status{white-space:pre-wrap;line-height:1.5;margin-top:12px}
+  .ok{color:#3fb950}.bad{color:#f85149}
+  ul{color:#c9d4e0;line-height:1.55;padding-left:20px}
+  .note{color:#9fb0c1;font-size:14px;line-height:1.5}
+</style>
+</head>
+<body>
+<main>
+  <h1>🏰 Fortaleza</h1>
+  <p class="sub">Criptografia ponta a ponta rodando <strong>no seu navegador</strong> — o mesmo protocolo das versões em PHP, Python, C++, Java e JavaScript. Nada sai do aparelho: sem a senha, ninguém lê.</p>
+
+  <section class="card">
+    <label for="senha">Senha</label>
+    <input id="senha" type="password" autocomplete="off" placeholder="Digite uma senha forte">
+    <label for="mensagem">Mensagem</label>
+    <textarea id="mensagem" placeholder="Escreva a mensagem secreta">segredo de estado</textarea>
+    <button class="primary" id="cifrar">🔒 Cifrar</button>
+    <label for="pacote">Pacote cifrado (base64)</label>
+    <textarea id="pacote" placeholder="O pacote aparece aqui — pode colar um pacote vindo de outra linguagem"></textarea>
+    <button class="primary" id="decifrar">🔓 Decifrar</button>
+    <div id="status" role="status"></div>
+  </section>
+
+  <section class="card">
+    <h2>🛡️ Teste a barreira</h2>
+    <p class="sub">Cifre uma mensagem e depois tente quebrar:</p>
+    <button class="attack" id="adulterar">Adulterar 1 bit</button>
+    <button class="attack" id="lixo">Colar lixo no fim</button>
+    <button class="ghost" id="copiar">Copiar pacote</button>
+    <p class="note">Nos dois ataques, a decifração tem que ser <strong>recusada</strong>. Senha errada também não entrega nada.</p>
+  </section>
+
+  <section class="card">
+    <h2>As camadas</h2>
+    <ul>
+      <li>Chaves de <strong>256 bits</strong></li>
+      <li>PBKDF2-HMAC-SHA256 com <strong>200.000 iterações</strong> — força bruta fica cara</li>
+      <li>Nonce aleatório de 128 bits em cada mensagem</li>
+      <li>Encrypt-then-MAC (HMAC-SHA256) — adulterou 1 bit, recusou</li>
+    </ul>
+    <p class="note">Projeto educacional com primitivas padrão. Para produção real, o caminho é biblioteca auditada com AES-256-GCM ou ChaCha20-Poly1305 — os conceitos praticados aqui são os mesmos.</p>
+  </section>
+</main>
+<script>
+"use strict";
+const ITER = 200000;
+const enc = new TextEncoder(), dec = new TextDecoder();
+const $ = id => document.getElementById(id);
+
+function b64encode(bytes){
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+}
+function b64decode(texto){
+  const s = atob(texto);
+  const bytes = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  if (b64encode(bytes) !== texto) throw new Error("pacote fora do formato exato");
+  return bytes;
+}
+async function chaves(senha, nonce){
+  const material = await crypto.subtle.importKey("raw", enc.encode(senha), "PBKDF2", false, ["deriveBits"]);
+  const dk = new Uint8Array(await crypto.subtle.deriveBits(
+    {name:"PBKDF2", hash:"SHA-256", salt:nonce, iterations:ITER}, material, 512));
+  const importar = b => crypto.subtle.importKey("raw", b, {name:"HMAC", hash:"SHA-256"}, false, ["sign"]);
+  return [await importar(dk.slice(0,32)), await importar(dk.slice(32))];
+}
+async function hmac(chave, dados){
+  return new Uint8Array(await crypto.subtle.sign("HMAC", chave, dados));
+}
+function juntar(...partes){
+  const total = partes.reduce((n,p)=>n+p.length,0), out = new Uint8Array(total);
+  let pos = 0;
+  for (const p of partes){ out.set(p,pos); pos += p.length; }
+  return out;
+}
+async function fluxo(chave, nonce, n){
+  const partes = []; let total = 0, contador = 0;
+  while (total < n){
+    const c = new Uint8Array(4);
+    new DataView(c.buffer).setUint32(0, contador++);
+    const bloco = await hmac(chave, juntar(nonce, c));
+    partes.push(bloco); total += bloco.length;
+  }
+  return juntar(...partes).slice(0, n);
+}
+async function cifrar(senha, mensagem){
+  const nonce = crypto.getRandomValues(new Uint8Array(16));
+  const [chaveCifra, chaveMac] = await chaves(senha, nonce);
+  const dados = enc.encode(mensagem);
+  const f = await fluxo(chaveCifra, nonce, dados.length);
+  const cifrado = dados.map((b,i)=>b ^ f[i]);
+  const tag = await hmac(chaveMac, juntar(nonce, cifrado));
+  return b64encode(juntar(nonce, tag, cifrado));
+}
+async function decifrar(senha, pacote){
+  const bruto = b64decode(pacote.trim());
+  if (bruto.length < 48) throw new Error("pacote curto demais");
+  const nonce = bruto.slice(0,16), tag = bruto.slice(16,48), cifrado = bruto.slice(48);
+  const [chaveCifra, chaveMac] = await chaves(senha, nonce);
+  const esperado = await hmac(chaveMac, juntar(nonce, cifrado));
+  let igual = tag.length === esperado.length, dif = 0;
+  for (let i = 0; i < tag.length; i++) dif |= tag[i] ^ esperado[i];
+  if (!igual || dif !== 0) throw new Error("integridade violada ou senha errada");
+  const f = await fluxo(chaveCifra, nonce, cifrado.length);
+  return dec.decode(cifrado.map((b,i)=>b ^ f[i]));
+}
+
+function mostrar(texto, ok){
+  const el = $("status");
+  el.textContent = texto;
+  el.className = ok ? "ok" : "bad";
+}
+async function ocupado(fn){
+  const botoes = document.querySelectorAll("button");
+  botoes.forEach(b=>b.disabled = true);
+  try { await fn(); } finally { botoes.forEach(b=>b.disabled = false); }
+}
+$("cifrar").onclick = () => ocupado(async () => {
+  if (!$("senha").value) return mostrar("Digite uma senha primeiro.", false);
+  $("pacote").value = await cifrar($("senha").value, $("mensagem").value);
+  mostrar("✅ Cifrado. Só quem tem a senha lê — pode mandar o pacote pra qualquer uma das 5 linguagens.", true);
+});
+$("decifrar").onclick = () => ocupado(async () => {
+  try {
+    const texto = await decifrar($("senha").value, $("pacote").value);
+    $("mensagem").value = texto;
+    mostrar("✅ Decifrado: " + texto, true);
+  } catch (e) {
+    mostrar("🛡️ Recusado: " + e.message + ". Nada vazou.", false);
+  }
+});
+$("adulterar").onclick = () => {
+  try {
+    const bruto = b64decode($("pacote").value.trim());
+    bruto[bruto.length - 1] ^= 1;
+    $("pacote").value = b64encode(bruto);
+    mostrar("Ataque pronto: 1 bit adulterado. Agora aperte Decifrar — tem que recusar.", false);
+  } catch { mostrar("Cifre uma mensagem primeiro.", false); }
+};
+$("lixo").onclick = () => {
+  if (!$("pacote").value.trim()) return mostrar("Cifre uma mensagem primeiro.", false);
+  $("pacote").value = $("pacote").value.trim() + "LIXO";
+  mostrar("Ataque pronto: lixo colado no fim do pacote. Agora aperte Decifrar — tem que recusar.", false);
+};
+$("copiar").onclick = async () => {
+  await navigator.clipboard.writeText($("pacote").value);
+  mostrar("📋 Pacote copiado.", true);
+};
+</script>
+</body>
+</html>
